@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LastPlate</title>
+<style>
+:root{--ink:#f2ede3;--dim:#9aa5ad;--bg:#14202a;--panel:#1b2a36;--line:#30424f;--food:#f5a83c;--ngo:#62c6a4;--van:#fff;--bad:#f0745f}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 "Segoe UI",system-ui,sans-serif;height:100vh;display:grid;grid-template-columns:1fr 350px}
+#map{position:relative;min-width:0;overflow:hidden}canvas{position:absolute;inset:0;width:100%;height:100%}
+#clock{position:absolute;left:24px;top:18px;font-size:44px;font-weight:300;font-variant-numeric:tabular-nums;text-shadow:0 0 12px var(--bg)}
+#key{position:absolute;left:24px;bottom:16px;font-size:13px;color:var(--dim);background:#14202ae0;padding:6px 10px;border-radius:6px}
+#key i{display:inline-block;width:10px;height:10px;border-radius:50%;margin:0 5px 0 12px}#key i:first-child{margin-left:0}
+aside{background:var(--panel);border-left:1px solid var(--line);padding:20px;display:flex;flex-direction:column;gap:16px;overflow:hidden auto}aside>*{min-width:0}
+h1{margin:0;font-size:22px}p{margin:2px 0 0;color:var(--dim)}h2{margin:0 0 6px;font-size:14px;font-weight:600}
+.score{margin-bottom:10px}.score div:first-child{display:flex;justify-content:space-between}.score b{font-size:20px;font-variant-numeric:tabular-nums}
+.bar{height:8px;background:var(--line);border-radius:4px;overflow:hidden}.bar span{display:block;height:100%;width:0}
+button,select{font:inherit;color:var(--ink);background:#263947;border:1px solid #3d5262;border-radius:6px;padding:7px 12px;cursor:pointer}
+button:hover{background:#30485a}:focus-visible{outline:2px solid var(--food);outline-offset:2px}button:disabled{opacity:.45;cursor:default}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.on{background:var(--food);color:#14202a;border-color:var(--food)}.on:hover{background:var(--food)}
+input[type=range]{width:100%;margin:0;accent-color:var(--food)}
+#people{display:grid;grid-template-columns:1fr 1fr;gap:6px}#people button{font-size:13px;padding:5px 8px;text-align:left}
+#log{list-style:none;margin:0;padding:0;font-size:13px;color:var(--dim)}#log li{padding:3px 0;border-bottom:1px solid var(--line)}#log time{color:var(--ink);margin-right:6px}
+@media(max-width:800px){body{grid-template-columns:1fr;grid-template-rows:55vh auto;height:auto}}
+</style></head><body>
+<div id="map"><canvas id="roads"></canvas><canvas id="live"></canvas><div id="clock">6:00 pm</div>
+<div id="key"><i style="background:var(--food)"></i>Meals waiting, red when nearly expired<i style="background:var(--ngo)"></i>NGO, ring fills as meals arrive<i style="background:#fff"></i>Volunteer<br>Simulated evening. Map data © OpenStreetMap contributors</div></div>
+<aside><div><h1>LastPlate</h1><p>Getting leftover food to NGOs before it spoils.</p></div>
+<section><h2>Meals delivered so far</h2><div id="scores"></div></section>
+<section class="row"><button id="play" class="on">Play</button><button id="new">New evening</button>
+<label>Volunteers <select id="count"><option>4<option>6<option selected>8<option>12<option>16</select></label></section>
+<input id="time" type="range" min="60" max="540" step="0.5" value="60" aria-label="Time of evening">
+<section><h2>Show routes from</h2><div class="row"><button data-m="lastplate" class="on">LastPlate</button><button data-m="nearest">Nearest-first</button></div></section>
+<section><h2>Make a volunteer cancel now</h2><p style="font-size:13px;margin-bottom:8px">The number is how many meals they can carry.</p><div id="people"></div></section>
+<section><h2>What just happened</h2><ul id="log"></ul></section></aside>
+<script>
+const $=q=>document.querySelector(q),S={seed:1,t:60,playing:false,method:'lastplate',cancel:[],data:null,paths:{},want:new Set()};
+const NAMES={lastplate:'LastPlate',nearest:'Nearest-first'},COL={lastplate:'#f5a83c',nearest:'#8fa3b3'};
+let roads,box,scale,ox,oy,W,H,request=0;
+const clock=m=>{m=Math.floor(m)+1080;const h=Math.floor(m/60)%24;return `${h%12||12}:${String(m%60).padStart(2,'0')} ${h<12?'am':'pm'}`};
+const K=Math.cos(28.57*Math.PI/180),xy=([la,lo])=>[ox+(lo-box[1])*K*scale,oy+(box[2]-la)*scale];
+function fit(){const m=$('#map'),d=devicePixelRatio||1;W=m.clientWidth;H=m.clientHeight;
+ for(const c of document.querySelectorAll('canvas')){c.width=W*d;c.height=H*d;c.getContext('2d').setTransform(d,0,0,d,0,0)}
+ const w=(box[3]-box[1])*K,h=box[2]-box[0];scale=Math.min(W/w,H/h)*.96;ox=(W-w*scale)/2;oy=(H-h*scale)/2;
+ const c=$('#roads').getContext('2d');c.strokeStyle='#2c4150';c.lineWidth=.7;c.beginPath();
+ for(const[u,v]of roads.edges){c.moveTo(...xy(roads.nodes[u]));c.lineTo(...xy(roads.nodes[v]))}c.stroke();draw()}
+async function load(){const id=++request,q=new URLSearchParams({seed:S.seed,volunteers:$('#count').value,cancel:S.cancel.map(c=>c.id+'@'+c.t).join(',')});
+ const r=await fetch('/api/evening?'+q);if(!r.ok||id!==request)return;S.data=await r.json();people();draw();roadsFor(id)}
+async function roadsFor(id){const todo=[];for(const m of[S.method,S.method==='nearest'?'lastplate':'nearest'])for(const t of S.data.methods[m].trips){const k=t[1]+'-'+t[2];if(!S.paths[k]&&!S.want.has(k)){S.want.add(k);todo.push([k,t[1],t[2],t[3]])}}
+ for(const[k,a,b]of todo){const r=await fetch(`/api/path?a=${a}&b=${b}`);if(r.ok)S.paths[k]=await r.json();else S.want.delete(k);if(!S.playing)draw()}}
+function people(){$('#people').innerHTML='';for(const v of S.data.volunteers){const b=document.createElement('button'),gone=S.cancel.find(c=>c.id===v.id);
+ b.textContent=gone?v.name+' left':`Volunteer ${v.id.slice(1)} (${v.capacity})`;b.disabled=!!gone;b.onclick=()=>{S.cancel.push({id:v.id,t:S.t});load()};$('#people').append(b)}}
+function along(p,f){let L=[0];for(let i=1;i<p.length;i++)L.push(L[i-1]+Math.hypot(p[i][0]-p[i-1][0],p[i][1]-p[i-1][1]));const x=f*L.at(-1);let i=1;while(i<p.length-1&&L[i]<x)i++;
+ const g=(x-L[i-1])/(L[i]-L[i-1]||1);return[p[i-1][0]+(p[i][0]-p[i-1][0])*g,p[i-1][1]+(p[i][1]-p[i-1][1])*g]}
+function draw(){const D=S.data;if(!D||!roads)return;const c=$('#live').getContext('2d');c.clearRect(0,0,W,H);const t=S.t,trips=D.methods[S.method].trips,at={};
+ for(const v of D.volunteers)at[v.id]={p:xy(v.at),v};
+ const got={},taken={};
+ for(const[v,a,b,leave,arrive,kind,meals]of trips){if(leave>t)continue;const raw=S.paths[a+'-'+b];const done=arrive<=t;
+  if(done)(kind==='drop'?got:taken)[b]=((kind==='drop'?got:taken)[b]||0)+meals;
+  if(!raw||raw.length<1)continue;const p=raw.map(xy);
+  if(t<arrive+25&&p.length>1){c.globalAlpha=done?.35*(1-(t-arrive)/25)+.1:.95;c.strokeStyle=COL[S.method];c.lineWidth=done?2:3.5;c.lineJoin='round';c.beginPath();p.forEach((q,i)=>i?c.lineTo(...q):c.moveTo(...q));c.stroke();c.globalAlpha=1}
+  at[v].p=done||p.length<2?p.at(-1):along(p,(t-leave)/(arrive-leave))}
+ c.textAlign='center';c.font='600 12px Segoe UI, sans-serif';
+ for(const n of D.ngos){const[x,y]=xy(n.at),f=Math.min(1,(got[n.site]||0)/n.need);c.fillStyle='#14202a';c.beginPath();c.arc(x,y,11,0,7);c.fill();c.lineWidth=4;c.strokeStyle='#35564f';c.beginPath();c.arc(x,y,10,0,7);c.stroke();c.strokeStyle='#62c6a4';c.beginPath();c.arc(x,y,10,-Math.PI/2,-Math.PI/2+f*2*Math.PI);c.stroke();c.fillStyle='#62c6a4';c.fillText(Math.round(f*100)+'%',x,y+25)}
+ for(const d of D.donations){const left=d.meals-(taken[d.site]||0);if(t<d.announced||left<=0)continue;const[x,y]=xy(d.at);if(t>d.expiry){if(t<d.expiry+30){c.fillStyle='#f0745f';c.fillText(left+' wasted',x,y+4)}continue}
+  const r=5+Math.sqrt(left)*.75;c.fillStyle=d.expiry-t<30?'#f0745f':'#f5a83c';c.beginPath();c.arc(x,y,r,0,7);c.fill();const m=d.expiry-t;c.fillText(m<60?`${left}, ${Math.ceil(m)} min left`:left,x,y-r-5)}
+ for(const id in at){const{p,v}=at[id],gone=S.cancel.find(k=>k.id===id);if(t<v.start||t>v.end||gone&&t>=gone.t)continue;c.fillStyle='#fff';c.strokeStyle='#14202a';c.lineWidth=2;c.beginPath();c.arc(...p,5.5,0,7);c.fill();c.stroke()}
+ $('#clock').textContent=clock(t);$('#time').value=t;
+ $('#scores').innerHTML=['lastplate','nearest'].map(m=>{const n=D.methods[m].trips.reduce((s,x)=>s+(x[5]==='drop'&&x[4]<=t?x[6]:0),0);return`<div class="score"><div><span>${NAMES[m]}</span><span><b>${n}</b> of ${D.offered}</span></div><div class="bar"><span style="width:${100*n/D.offered}%;background:${COL[m]}"></span></div></div>`}).join('');
+ $('#log').innerHTML=D.methods[S.method].log.filter(l=>l[0]<=t).slice(-9).reverse().map(l=>`<li><time>${clock(l[0])}</time>${l[1]}</li>`).join('')}
+let last=0;function frame(now){if(S.playing){S.t=Math.min(540,S.t+Math.min(100,now-last)/1000*6);draw();if(S.t>=540)play(false)}last=now;requestAnimationFrame(frame)}
+function play(on){S.playing=on;$('#play').textContent=on?'Pause':'Play'}
+$('#play').onclick=()=>{if(S.t>=540)S.t=60;play(!S.playing)};$('#time').oninput=e=>{S.t=+e.target.value;draw()};
+$('#new').onclick=()=>{S.seed++;S.cancel=[];S.t=60;load()};$('#count').onchange=()=>{S.cancel=[];S.t=60;load()};
+document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{S.method=b.dataset.m;document.querySelectorAll('[data-m]').forEach(x=>x.classList.toggle('on',x===b));draw()});
+addEventListener('resize',()=>roads&&fit());
+(async()=>{roads=await(await fetch('/api/roads')).json();box=[90,180,-90,-180];for(const[a,o]of roads.nodes){box[0]=Math.min(box[0],a);box[1]=Math.min(box[1],o);box[2]=Math.max(box[2],a);box[3]=Math.max(box[3],o)}fit();await load();requestAnimationFrame(frame)})();
+</script></body></html>

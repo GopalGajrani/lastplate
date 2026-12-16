@@ -1,0 +1,9 @@
+200 unseen evenings per row. Percentages are meals delivered out of meals offered.
+
+setting                  nearest nearest+ LastPlate  ceiling   gain over nearest         better/worse  fairness      drive min per 100 meals
+4 volunteers               67.6%    70.4%     71.3%    95.3%   +5.5% [+4.5, +6.6]        143/28      0.73 -> 0.77  56 -> 52
+8 volunteers (default)     80.7%    82.0%     82.9%    95.3%   +2.6% [+2.0, +3.3]        119/25      0.82 -> 0.84  52 -> 49
+16 volunteers              86.0%    86.4%     87.1%    95.3%   +1.2% [+0.9, +1.6]         60/15      0.86 -> 0.87  44 -> 43
+6 NGOs                     60.7%    61.0%     61.4%    64.7%   +1.2% [+0.7, +1.7]         44/7       0.96 -> 0.97  58 -> 53
+16 NGOs                    89.1%    91.1%     91.2%   100.0%   +2.4% [+1.8, +3.0]         92/18      0.61 -> 0.62  42 -> 40
+30% cancel                 77.8%    79.3%     80.0%    95.3%   +2.8% [+2.0, +3.7]        118/40      0.80 -> 0.82  53 -> 50
